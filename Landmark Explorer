@@ -1,0 +1,173 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:geocoding/geocoding.dart';
+import 'package:http/http.dart' as http;
+
+void main() => runApp(LandmarkExplorerApp());
+
+class LandmarkExplorerApp extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Landmark Explorer',
+      theme: ThemeData(primarySwatch: Colors.blue),
+      home: LandmarkExplorerPage(),
+    );
+  }
+}
+
+class LandmarkExplorerPage extends StatefulWidget {
+  @override
+  _LandmarkExplorerPageState createState() => _LandmarkExplorerPageState();
+}
+
+class _LandmarkExplorerPageState extends State<LandmarkExplorerPage> {
+  final TextEditingController _searchController = TextEditingController();
+  LatLng? _landmarkPosition;
+  String? _landmarkDescription;
+  String? _errorMessage;
+  GoogleMapController? _mapController;
+
+  static const CameraPosition _initialPosition = CameraPosition(
+    target: LatLng(0, 0),
+    zoom: 1,
+  );
+
+  Future<void> _searchLandmark() async {
+    final query = _searchController.text.trim();
+    if (query.isEmpty) {
+      setState(() {
+        _errorMessage = "Please enter a landmark name";
+        _landmarkPosition = null;
+        _landmarkDescription = null;
+      });
+      return;
+    }
+
+    setState(() {
+      _errorMessage = null;
+      _landmarkDescription = null;
+      _landmarkPosition = null;
+    });
+
+    try {
+      List<Location> locations = await locationFromAddress(query);
+      if (locations.isEmpty) {
+        setState(() {
+          _errorMessage = "Location not found";
+        });
+        return;
+      }
+
+      final loc = locations.first;
+      final position = LatLng(loc.latitude, loc.longitude);
+
+      final description = await fetchWikipediaSummary(query);
+
+      setState(() {
+        _landmarkPosition = position;
+        _landmarkDescription = description;
+      });
+
+      _mapController?.animateCamera(CameraUpdate.newCameraPosition(
+        CameraPosition(target: position, zoom: 14),
+      ));
+    } catch (e) {
+      setState(() {
+        _errorMessage = "Error: ${e.toString()}";
+      });
+    }
+  }
+
+  Future<String> fetchWikipediaSummary(String title) async {
+    final url =
+        'https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encodeComponent(title)}';
+    final response = await http.get(Uri.parse(url));
+    if (response.statusCode == 200) {
+      final data = json.decode(response.body);
+      if (data['extract'] != null) {
+        return data['extract'];
+      } else {
+        return "No description available.";
+      }
+    } else {
+      return "Failed to fetch description.";
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _mapController?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+        appBar: AppBar(
+          title: Text('Landmark Explorer'),
+        ),
+        body: Column(
+          children: [
+            Padding(
+                padding: const EdgeInsets.all(8.0),
+                child: Row(children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      decoration: InputDecoration(
+                          labelText: 'Enter landmark name',
+                          border: OutlineInputBorder()),
+                      onSubmitted: (value) => _searchLandmark(),
+                    ),
+                  ),
+                  SizedBox(width: 8),
+                  ElevatedButton(
+                    onPressed: _searchLandmark,
+                    child: Text('Search'),
+                  )
+                ])),
+            if (_errorMessage != null)
+              Padding(
+                padding: const EdgeInsets.all(8.0),
+                child: Text(
+                  _errorMessage!,
+                  style: TextStyle(color: Colors.red),
+                ),
+              ),
+            Expanded(
+              child: GoogleMap(
+                initialCameraPosition: _initialPosition,
+                markers: _landmarkPosition == null
+                    ? {}
+                    : {
+                        Marker(
+                            markerId: MarkerId('landmark'),
+                            position: _landmarkPosition!,
+                            infoWindow: InfoWindow(
+                                title: _searchController.text,
+                                snippet: _landmarkDescription))
+                      },
+                onMapCreated: (controller) {
+                  _mapController = controller;
+                },
+              ),
+            ),
+            if (_landmarkDescription != null)
+              Container(
+                height: 150,
+                padding: EdgeInsets.all(8),
+                color: Colors.grey[200],
+                child: SingleChildScrollView(
+                  child: Text(
+                    _landmarkDescription!,
+                    style: TextStyle(fontSize: 16),
+                  ),
+                ),
+              )
+          ],
+        ));
+  }
+}
